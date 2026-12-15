@@ -2413,6 +2413,8 @@ pub struct Renderer {
     /// panics when such a surface is acquired from (it never had one that
     /// worked), so frames configure it again first and skip until it takes.
     surface_unconfigured: bool,
+    /// The last `configure_surface` failed, so a resize to the same size configures it again.
+    configure_failed: bool,
     /// The last frame's statistics, all of one frame (`show_stats`): its sections drawn
     /// (F3's `C:`, the world icon's check), section draws (face ranges and translucent
     /// sections) and the draw calls the backend issued for them. A CPU frame's are its own;
@@ -5742,6 +5744,7 @@ impl Renderer {
             refusal: None,
             acquire_validation_failures: 0,
             surface_unconfigured: false,
+            configure_failed: false,
             drawn_sections: 0,
             section_draws: 0,
             section_draw_calls: 0,
@@ -6208,8 +6211,9 @@ impl Renderer {
         if !resize_needs_reconfigure(
             [self.config.width, self.config.height],
             [width, height],
-            self.surface_unconfigured,
-            self.surface.is_some() || self.offscreen.is_some(),
+            self.surface_unconfigured || self.configure_failed,
+            // A depth target that failed to allocate is retried too (frame export relies on it).
+            (self.surface.is_some() || self.offscreen.is_some()) && self.depth.is_some(),
         ) {
             return;
         }
@@ -7786,16 +7790,19 @@ impl Renderer {
         self.frame_gen.stop_to_configure();
         // The submit thread may still present to the old swapchain.
         self.queue.wait();
-        if let Some(surface) = &self.surface
-            && let Err(e) = Self::configure(
-                &self.device,
-                surface,
-                &self.surface_config(),
-                self.hdr.as_ref(),
-                window_on_wayland(&self.window),
-                &self.device_lost,
-            )
-        {
+        let Some(surface) = &self.surface else {
+            return;
+        };
+        let configured = Self::configure(
+            &self.device,
+            surface,
+            &self.surface_config(),
+            self.hdr.as_ref(),
+            window_on_wayland(&self.window),
+            &self.device_lost,
+        );
+        self.configure_failed = configured.is_err();
+        if let Err(e) = configured {
             log::warn!("Horizon renderer: the window surface did not configure ({e})");
             self.frame_gen.refused = true;
             self.surface_refused();
