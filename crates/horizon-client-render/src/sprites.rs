@@ -707,10 +707,12 @@ impl Sprites {
         }
         let query = |prefix: &[u32]| {
             let stride = width + 1;
-            let non_opaque = prefix[rows.end * stride + columns.end]
-                - prefix[rows.start * stride + columns.end]
-                - prefix[rows.end * stride + columns.start]
-                + prefix[rows.start * stride + columns.start];
+            // Grouped so neither difference underflows: each is a non-negative count of the
+            // rows' texels left of `columns.end` and of `columns.start`, and the first covers the second.
+            let non_opaque = (prefix[rows.end * stride + columns.end]
+                - prefix[rows.start * stride + columns.end])
+                - (prefix[rows.end * stride + columns.start]
+                    - prefix[rows.start * stride + columns.start]);
             non_opaque == 0
         };
         if let Some(slot) = self.alpha_prefix.get(layer as usize) {
@@ -3500,6 +3502,8 @@ mod png_size_tests {
             uv_box(2.0 / 16.0, 3.0 / 16.0, 3.0 / 16.0, 4.0 / 16.0),
             uv_box(3.0 / 16.0, 3.0 / 16.0, 4.0 / 16.0, 4.0 / 16.0),
             uv_box(0.5, 0.5, 0.5, 0.5),
+            // A hole above-left of the box, which `D - B - C + A` underflowed on.
+            uv_box(4.0 / 16.0, 4.0 / 16.0, 8.0 / 16.0, 8.0 / 16.0),
         ];
         for layer in [0u32, 1u32] {
             for uv in &cases {
